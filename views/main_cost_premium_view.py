@@ -35,7 +35,6 @@ class MainCostPremiumView(TurnoverMonitorView):
     TITLE = "主力追價"
     COLS = _build_cols()
     HEADER_ACCENT = ("mc5", "vwap5", "prem", "mn5", "bdays")  # 本頁核心指標
-    TURN_BAR = False       # 本頁以溢價% 橫條為主，周轉率不再畫
 
     def _render(self, rows):
         # 溢價橫條以本次表格最大溢價為滿格，先算好再畫

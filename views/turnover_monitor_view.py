@@ -74,7 +74,7 @@ _HEAD = {
     "gran": ("葛蘭碧", 80),
     "foreign": ("外資淨\n(張)", 60),
     "dealer": ("自營/避險\n淨(張)", 62),
-    "mnet": ("主力\n買賣超", 58),
+    "mnet": ("主力\n買賣超", 62),
     "conc": ("集中\n度%", 52),
     "mcost": ("主力\n均價", 62),
     "volchg": ("量增\n減%", 58),
@@ -91,6 +91,26 @@ def styled_cols(cols=_COLS, drop=()):
 
 
 _HEADER_ACCENT_CLR = "#e3b65c"   # 核心指標標題（暖金）
+
+# 周轉率分級（下限%, 名稱, 文字色, 徽章底色），由高到低。門檻依量>1000張個股的
+# 實際分布訂：Top100 約 3 檔 >=20、1/4 >=10、2/3 >=5；主力追價有近半 <2。
+TURN_TIERS = [
+    (20.0, "極熱", "#ff4d4f", "#3a1416"),
+    (10.0, "熱", "#ff8c42", "#3a2214"),
+    (5.0, "活絡", "#f2c14e", "#352c14"),
+    (2.0, "溫和", "#b8bcc6", "#2a2c31"),
+    (0.0, "冷", "#6f8fae", "#1c2530"),
+]
+
+
+def turnover_tier(pct):
+    """周轉率% → (名稱, 文字色, 徽章底色)；None 回 None。"""
+    if pct is None:
+        return None
+    for lo, name, fg, bg in TURN_TIERS:
+        if pct >= lo:
+            return name, fg, bg
+    return TURN_TIERS[-1][1:]
 
 _SHARE_STRONG = 3.0     # 買入佔比 >= 此(%) 以粗體標示（量能明顯）
 
@@ -115,7 +135,8 @@ class TurnoverMonitorView(ctk.CTkFrame):
     HEADER_BG = "#202126"     # 表頭底色（非透明時畫成圓角色帶）
     HEADER_ACCENT = ("turn", "mf")  # 以強調色顯示標題的欄位 key（該頁核心指標）
     ROW_HOVER = "#2b2d33"     # 滑鼠移入列的底色；None＝不做 hover
-    TURN_BAR = True           # 周轉率% 下方畫迷你橫條（以本表最大值為滿格）
+    TURN_BAR = False          # 周轉率% 下方畫迷你橫條（以本表最大值為滿格）
+    TURN_TIER = True          # 周轉率% 依分級上色，下方加分級徽章（優先於 TURN_BAR）
 
     def __init__(self, parent, viewmodel: TurnoverMonitorViewModel):
         super().__init__(parent, fg_color="transparent")
@@ -218,6 +239,8 @@ class TurnoverMonitorView(ctk.CTkFrame):
             self, text="尚未載入", font=ctk.CTkFont(size=12), text_color="gray",
             anchor="w", justify="left", wraplength=1100)
         self.status_label.pack(fill="x", padx=22, pady=(0, 8))
+        if self.TURN_TIER:
+            self._build_tier_legend()
 
         card = ctk.CTkFrame(self, corner_radius=12)
         card.pack(fill="both", expand=True, padx=16, pady=(0, 16))
@@ -462,6 +485,41 @@ class TurnoverMonitorView(ctk.CTkFrame):
             relx=1.0, rely=0, anchor="ne", relwidth=frac, relheight=1.0)
         return cell
 
+    def _build_tier_legend(self):
+        """表格上方的周轉率分級圖例。"""
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.pack(fill="x", padx=22, pady=(0, 6))
+        ctk.CTkLabel(bar, text="周轉率分級", text_color="#8a8a8e",
+                     font=ctk.CTkFont(size=11, weight="bold")).pack(
+            side="left", padx=(0, 8))
+        prev = None
+        for lo, name, fg, bg in TURN_TIERS:
+            rng = (f"≥{lo:g}%" if prev is None
+                   else f"<{prev:g}%" if lo == 0 else f"{lo:g}–{prev:g}%")
+            ctk.CTkLabel(bar, text=name, width=34, height=18, corner_radius=4,
+                         fg_color=bg, text_color=fg,
+                         font=ctk.CTkFont(size=11, weight="bold")).pack(
+                side="left")
+            ctk.CTkLabel(bar, text=rng, text_color="#7a7a7e",
+                         font=ctk.CTkFont(size=11)).pack(
+                side="left", padx=(4, 12))
+            prev = lo
+
+    def _fill_turn_tier(self, rowf, column, turn):
+        """周轉率格：上數值（分級色、粗）、下分級徽章。"""
+        name, fg, bg = turnover_tier(turn)
+        cell = ctk.CTkFrame(rowf, fg_color="transparent")
+        cell.grid(row=0, column=column, sticky="ew", padx=3, pady=2)
+        ctk.CTkLabel(cell, text=f"{turn:.2f}", text_color=fg, height=18,
+                     anchor="e",
+                     font=ctk.CTkFont(size=12, weight="bold")).pack(
+            side="top", fill="x")
+        ctk.CTkLabel(cell, text=name, width=30, height=14, corner_radius=4,
+                     fg_color=bg, text_color=fg,
+                     font=ctk.CTkFont(size=10, weight="bold")).pack(
+            side="top", anchor="e")
+        return cell
+
     def _fill_tech(self, rowf, col, r):
         """MA斜率 / 布林位階 同格兩行（上斜率、下布林）。"""
         sl = r.get("ma_slope")
@@ -556,6 +614,8 @@ class TurnoverMonitorView(ctk.CTkFrame):
         turn = r.get("turnover_pct")
         if turn is None:        # 無集保股數（新股/ETF）→ 周轉率不可得
             lbl("turn", "—", "#6a6a6a", "e")
+        elif self.TURN_TIER and "turn" in col:
+            self._fill_turn_tier(rowf, col["turn"], turn)
         elif self.TURN_BAR and "turn" in col:
             hot = turn >= 20
             self._fill_bar(rowf, col["turn"], f"{turn:.2f}", turn,
