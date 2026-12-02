@@ -25,8 +25,11 @@ class BrokerTrendWindow(ctk.CTkToplevel):
     """單一分點買賣超日線趨勢彈窗。"""
 
     def __init__(self, master, stock_code: str, stock_name: str,
-                 broker_code: str, broker_name: str, start: str, end: str):
+                 broker_code: str, broker_name: str, start: str, end: str,
+                 ref_lines: dict[str, float] | None = None):
         super().__init__(master)
+        # 價格圖上的水平參考線 {標籤: 價格}，例如低買高賣表的淨買 / 淨賣均價
+        self._ref_lines = {k: v for k, v in (ref_lines or {}).items() if v}
         self.vm = BrokerTrendViewModel(stock_code, stock_name, broker_code,
                                        broker_name, start, end)
         self.title(f"分點買賣超 · {broker_name} · {stock_code} {stock_name}")
@@ -145,6 +148,14 @@ class BrokerTrendWindow(ctk.CTkToplevel):
             ax_p.text(0.5, 0.5, "此區間無股價資料（僅顯示買賣超）",
                       transform=ax_p.transAxes, ha="center", va="center",
                       color=cs.FLAT, fontsize=18)
+        # 參考價線（買均價紅、賣均價綠虛線，右端標價）
+        for j, (label, price) in enumerate(self._ref_lines.items()):
+            clr = cs.RED if j == 0 else cs.GREEN
+            ax_p.axhline(price, color=clr, linewidth=1.4 * 2, linestyle="--",
+                         alpha=0.85, zorder=5)
+            ax_p.text(0.005, price, f" {label} {price:,.2f}",
+                      transform=ax_p.get_yaxis_transform(), color=clr,
+                      fontsize=13, va="bottom", ha="left", zorder=7)
         cs.style_axis(ax_p, ylabel="股價")
 
         # ---- 上：累計買賣超（右軸，看分點是持續吃貨還是出貨）----

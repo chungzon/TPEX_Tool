@@ -49,6 +49,7 @@ class MonitorDetailViewModel(BaseViewModel):
     warrant = ObservableProperty(None)          # dict | None
     quote = ObservableProperty(None)            # dict | None（即時個股報價 KPI）
     top_brokers = ObservableProperty(None)      # dict | None（最賺錢前5分點）
+    timing_brokers = ObservableProperty(None)   # dict | None（低買高賣前10分點）
     broker_rank = ObservableProperty(None)      # dict | None（買賣超前15分點+損益）
     rank_start = ObservableProperty("")         # 損益統計區間起（yyyy-mm-dd）
     rank_end = ObservableProperty("")           # 損益統計區間迄
@@ -83,6 +84,7 @@ class MonitorDetailViewModel(BaseViewModel):
         # 一次性：日線趨勢、權證多空（EOD）
         # 輪詢：即時報價 + 同類股即時排行（MIS 免登入）、即時分 K（Shioaji，需登入）
         for fn in (self._load_daily, self._load_warrant, self._load_top_brokers,
+                   self._load_timing_brokers,
                    self._poll_realtime, self._poll_intraday):
             t = threading.Thread(target=fn, daemon=True)
             t.start()
@@ -170,6 +172,25 @@ class MonitorDetailViewModel(BaseViewModel):
         except Exception as e:  # noqa: BLE001
             log.warning("top brokers load failed %s: %s", self.code, e)
             self.top_brokers = {"sessions": 0, "brokers": [], "error": str(e)}
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    # ---- 低買高賣前10分點（全部歷史分點資料，事後位階法） ----
+    def _load_timing_brokers(self) -> None:
+        from services.db_service import DbService
+        from services.broker_timing_service import timing_brokers
+        db = DbService()
+        try:
+            db.connect()
+            self.timing_brokers = timing_brokers(db, self.code, self.date,
+                                                 top_n=10)
+        except Exception as e:  # noqa: BLE001
+            log.warning("timing brokers load failed %s: %s", self.code, e)
+            self.timing_brokers = {"sessions": 0, "brokers": [],
+                                   "error": str(e)}
         finally:
             try:
                 db.close()

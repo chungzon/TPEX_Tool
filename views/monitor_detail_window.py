@@ -134,20 +134,27 @@ class MonitorDetailWindow(ctk.CTkToplevel):
         self.tb_card, self.tb_body, self.tb_label = self._card(
             3, 0, self.tb_title, span=2, with_subtitle=True)
 
+        # ---- 低買高賣前10分點（可能的關鍵分點，可點列看趨勢）----
+        self.tm_card, self.tm_body, self.tm_label = self._card(
+            4, 0, "低買高賣前10分點 · 可能的關鍵分點（點選看該分點趨勢）",
+            span=2, with_subtitle=True)
+        ctk.CTkLabel(self.tm_body, text="計算中…", font=ctk.CTkFont(size=12),
+                     text_color="gray").pack(pady=12)
+
         # ---- 買超 / 賣超前15名分點 + 區間損益（各跨兩欄，可點列看趨勢）----
         # 一列 7 欄，並排會擠到看不清，故上下堆疊；區間輸入只放買超卡，兩表共用。
         self.buy_card, self.buy_body, self.buy_label = self._card(
-            4, 0, "買超前15名分點（點選看該分點趨勢）",
+            5, 0, "買超前15名分點（點選看該分點趨勢）",
             span=2, with_subtitle=True)
         self._build_range_bar(self.buy_card, self.buy_body)
         self.sell_card, self.sell_body, self.sell_label = self._card(
-            5, 0, "賣超前15名分點（點選看該分點趨勢）",
+            6, 0, "賣超前15名分點（點選看該分點趨勢）",
             span=2, with_subtitle=True)
 
         self.status_label = ctk.CTkLabel(
             root, text="載入中…", font=ctk.CTkFont(size=11),
             text_color="gray", anchor="w", justify="left")
-        self.status_label.grid(row=6, column=0, columnspan=2, sticky="ew",
+        self.status_label.grid(row=7, column=0, columnspan=2, sticky="ew",
                                padx=12, pady=(2, 6))
 
     def _build_range_bar(self, card, before):
@@ -211,6 +218,8 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                      lambda v: self.after(0, lambda: self._render_warrant(v)))
         self.vm.bind("top_brokers",
                      lambda v: self.after(0, lambda: self._render_top_brokers(v)))
+        self.vm.bind("timing_brokers",
+                     lambda v: self.after(0, lambda: self._render_timing(v)))
         self.vm.bind("broker_rank",
                      lambda v: self.after(0, lambda: self._render_broker_rank(v)))
         self.vm.bind("granville",
@@ -811,6 +820,93 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                                      else "center")).grid(
                     row=0, column=i, sticky="ew", padx=4, pady=2)
 
+    def _render_timing(self, data):
+        """低買高賣前10分點。擇時分數 = 賣點位階 − 買點位階。"""
+        self._clear(self.tm_body)
+        if not data:
+            return
+        sess = data.get("sessions", 0)
+        hw = data.get("half_win", 10)
+        rd = data.get("recent_days", 5)
+        self.tm_label.configure(
+            text=(f"{data.get('start', '')} ~ {data.get('end', '')}　統計 {sess} 個交易日"
+                  f"、評比淨進出量前 {data.get('pool', 0)} 大分點　"
+                  f"位階＝淨買/淨賣當天均價落在前後 {hw} 日高低區間的位置（0%最低、100%最高）；"
+                  f"擇時分數＝賣點位階−買點位階，越高越常買低賣高。"
+                  f"近 {hw} 日的位階只看得到過去，較不準"),
+            wraplength=1080, justify="left")
+        if data.get("error"):
+            ctk.CTkLabel(self.tm_body, text=f"（{data['error']}）",
+                         font=ctk.CTkFont(size=12), text_color="gray").pack(
+                pady=12)
+            return
+        brokers = data.get("brokers") or []
+        if not brokers:
+            ctk.CTkLabel(self.tm_body, text="（沒有擇時分數為正的分點）",
+                         font=ctk.CTkFont(size=12), text_color="gray").pack(
+                pady=12)
+            return
+        cols = [("rank", "#", 28, "center"), ("name", "分點", 118, "w"),
+                ("style", "風格", 58, "center"),
+                ("score", "擇時分數", 70, "e"),
+                ("bpos", "買點位階", 66, "e"), ("spos", "賣點位階", 66, "e"),
+                ("buy", "淨買均價", 76, "e"), ("sell", "淨賣均價", 76, "e"),
+                ("bs", "淨買/淨賣(張)", 108, "e"),
+                ("real", "已實現(萬)", 84, "e"),
+                ("recent", f"近{rd}日(張)", 76, "e")]
+        header = ctk.CTkFrame(self.tm_body, fg_color="transparent")
+        header.pack(fill="x", padx=8, pady=(2, 2))
+        for i, (k, t, w, a) in enumerate(cols):
+            header.grid_columnconfigure(i, minsize=w,
+                                        weight=1 if k == "name" else 0)
+            ctk.CTkLabel(header, text=t,
+                         font=ctk.CTkFont(size=12, weight="bold"),
+                         text_color="#8a8a8e",
+                         anchor=("w" if a == "w" else "e" if a == "e"
+                                 else "center")).grid(
+                row=0, column=i, sticky="ew", padx=4)
+
+        def sign_clr(v):
+            return cs.RED if v > 0 else cs.GREEN if v < 0 else "#8a8a8e"
+
+        for idx, b in enumerate(brokers, 1):
+            rowf = ctk.CTkFrame(self.tm_body,
+                                fg_color="#1d1e21" if idx % 2 == 0
+                                else "transparent", corner_radius=4)
+            rowf.pack(fill="x", padx=8, pady=1)
+            for i, (k, _t, w, _a) in enumerate(cols):
+                rowf.grid_columnconfigure(i, minsize=w,
+                                          weight=1 if k == "name" else 0)
+            sc = b["score"]
+            sclr = cs.AMBER if sc >= 15 else "#e6e6e6"
+            rv, rl = b["realized"], b["recent_lots"]
+            cells = [
+                (str(idx), "#7a7a7e", "center"),
+                (b["name"], "#e6e6e6", "w"),
+                None,                      # 風格徽章
+                (f"{sc:+.1f}", sclr, "e"),
+                (f"{b['buy_pos']}%", cs.RED if b["buy_pos"] <= 40 else "#c7c7cc", "e"),
+                (f"{b['sell_pos']}%", cs.GREEN if b["sell_pos"] >= 60 else "#c7c7cc", "e"),
+                (f"{b['buy_avg']:,.2f}", "#c7c7cc", "e"),
+                (f"{b['sell_avg']:,.2f}", "#c7c7cc", "e"),
+                (f"{b['buy_lots']:,}/{b['sell_lots']:,}", "#c7c7cc", "e"),
+                (f"{rv:+,.1f}", sign_clr(rv), "e"),
+                (f"{rl:+,}" if rl else "—", sign_clr(rl), "e"),
+            ]
+            for i, cell in enumerate(cells):
+                if cell is None:
+                    self._style_badge(rowf, i, b.get("style", ""))
+                    continue
+                text, clr, a = cell
+                ctk.CTkLabel(rowf, text=text, text_color=clr,
+                             font=ctk.CTkFont(size=12),
+                             anchor=("w" if a == "w" else "e" if a == "e"
+                                     else "center")).grid(
+                    row=0, column=i, sticky="ew", padx=4, pady=2)
+            self._bind_broker_click(
+                rowf, b, start=data.get("start"), end=data.get("end"),
+                ref_lines={"淨買均價": b["buy_avg"], "淨賣均價": b["sell_avg"]})
+
     def _render_broker_rank(self, data):
         if not data:
             return
@@ -913,10 +1009,14 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                      font=ctk.CTkFont(size=10, weight="bold")).grid(
             row=0, column=column, sticky="ew", padx=5, pady=2)
 
-    def _bind_broker_click(self, rowf, b):
-        """整列（含子元件）可點 → 開該分點的買賣超趨勢視窗。"""
+    def _bind_broker_click(self, rowf, b, start=None, end=None, ref_lines=None):
+        """整列（含子元件）可點 → 開該分點的買賣超趨勢視窗。
+
+        start/end 未給時沿用買賣超排行的統計區間；ref_lines 為圖上要畫的參考價線。
+        """
         def _open(_e=None):
-            self._open_broker_trend(b)
+            self._open_broker_trend(b, start=start, end=end,
+                                    ref_lines=ref_lines)
         rowf.configure(cursor="hand2")
         rowf.bind("<Button-1>", _open)
         for child in rowf.winfo_children():
@@ -926,15 +1026,16 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                 pass
             child.bind("<Button-1>", _open)
 
-    def _open_broker_trend(self, b):
+    def _open_broker_trend(self, b, start=None, end=None, ref_lines=None):
         from views.broker_trend_window import BrokerTrendWindow
         rk = self.vm.broker_rank or {}
         try:
             win = BrokerTrendWindow(
                 self, stock_code=self.vm.code, stock_name=self.vm.name,
                 broker_code=b.get("code", ""), broker_name=b["name"],
-                start=rk.get("start") or self.vm.rank_start,
-                end=rk.get("end") or self.vm.rank_end)
+                start=start or rk.get("start") or self.vm.rank_start,
+                end=end or rk.get("end") or self.vm.rank_end,
+                ref_lines=ref_lines)
             self._broker_windows = [w for w in
                                     getattr(self, "_broker_windows", [])
                                     if w.winfo_exists()]
