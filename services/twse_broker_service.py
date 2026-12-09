@@ -322,7 +322,9 @@ class TwseBrokerService:
                 sell = parts[4].replace(",", "")
 
                 # Extract broker code + name
-                bm = re.match(r"^(\d{4}[A-Za-z]?)\s*(.*)", broker)
+                # 代碼為 4 碼英數（如 1020、9A00、102A、888K、9B2a），原本只認 4 位數字開頭，
+                # 含字母的代碼沒被切開 → 存成空代碼 + 「9A00永豐金」這種名稱
+                bm = re.match(r"^([0-9][0-9A-Za-z]{3})\s*(.*)", broker)
                 if bm:
                     broker_name = f"{bm.group(1)} {bm.group(2)}".strip()
                 else:

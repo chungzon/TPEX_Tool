@@ -49,7 +49,7 @@ class MonitorDetailViewModel(BaseViewModel):
     warrant = ObservableProperty(None)          # dict | None
     quote = ObservableProperty(None)            # dict | None（即時個股報價 KPI）
     top_brokers = ObservableProperty(None)      # dict | None（最賺錢前5分點）
-    timing_brokers = ObservableProperty(None)   # dict | None（低買高賣前10分點）
+    timing_brokers = ObservableProperty(None)   # dict | None（低買高賣關鍵分點＋可信度）
     broker_rank = ObservableProperty(None)      # dict | None（買賣超前15分點+損益）
     rank_start = ObservableProperty("")         # 損益統計區間起（yyyy-mm-dd）
     rank_end = ObservableProperty("")           # 損益統計區間迄
@@ -178,7 +178,7 @@ class MonitorDetailViewModel(BaseViewModel):
             except Exception:
                 pass
 
-    # ---- 低買高賣前10分點（全部歷史分點資料，事後位階法） ----
+    # ---- 低買高賣關鍵分點（事後位階法＋可信度判斷） ----
     def _load_timing_brokers(self) -> None:
         from services.db_service import DbService
         from services.broker_timing_service import timing_brokers
@@ -186,7 +186,7 @@ class MonitorDetailViewModel(BaseViewModel):
         try:
             db.connect()
             self.timing_brokers = timing_brokers(db, self.code, self.date,
-                                                 top_n=10)
+                                                 top_n=15)
         except Exception as e:  # noqa: BLE001
             log.warning("timing brokers load failed %s: %s", self.code, e)
             self.timing_brokers = {"sessions": 0, "brokers": [],

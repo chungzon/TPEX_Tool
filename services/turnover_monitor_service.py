@@ -1127,8 +1127,23 @@ def broker_daily_series(db, code: str, broker_code: str, broker_name: str,
 
     by_date: dict[str, tuple[int, int]] = {}
     try:
-        daily = db.get_brokers_daily_multi([broker_code], start, end,
-                                           stock_codes=[code])
+        # 代碼空字串時不能用代碼查（會把所有空代碼分點加總）→ 改用名稱；
+        # 有代碼則區分大小寫比對（DB 定序不分大小寫，700d / 700D 是不同分點）
+        cur = db._cursor()
+        if broker_code:
+            cur.execute("""
+                SELECT trade_date, buy_volume, sell_volume FROM BrokerDailyStats
+                WHERE stock_code=%s AND trade_date>=%s AND trade_date<=%s
+                  AND broker_code COLLATE Latin1_General_CS_AS = %s
+            """, (code, start, end, broker_code))
+        else:
+            cur.execute("""
+                SELECT trade_date, buy_volume, sell_volume FROM BrokerDailyStats
+                WHERE stock_code=%s AND trade_date>=%s AND trade_date<=%s
+                  AND broker_name=%s
+            """, (code, start, end, broker_name))
+        daily = [{"trade_date": r[0], "buy_volume": int(r[1] or 0),
+                  "sell_volume": int(r[2] or 0)} for r in cur.fetchall()]
         for d in daily:
             key = str(d.get("trade_date", ""))[:10]
             bv = d.get("buy_volume") or 0
