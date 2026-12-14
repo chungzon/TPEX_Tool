@@ -173,6 +173,10 @@ class SchedulerService:
         # 日期端點改版失效時，退回本地最近平日，確保輔助資料(三大法人+避險+融資融券)仍下載
         if not trading_date:
             d = datetime.now()
+            # 收盤資料約 15:00 後才出；之前（含跨午夜續跑）應視為前一交易日，
+            # 否則「只補缺口」會拿今天比對 → 誤判全缺、整批重查
+            if d.hour < 15:
+                d -= timedelta(days=1)
             while d.weekday() >= 5:
                 d -= timedelta(days=1)
             trading_date = d.strftime("%Y-%m-%d")
@@ -267,7 +271,7 @@ class SchedulerService:
         return out
 
     def _download_aux(self, trading_date: str, market: str) -> None:
-        """下載三大法人（含自營避險）+ 融資融券，依 market 決定上櫃/上市/兩者。
+        """下載三大法人（含自營避險）+ 融資融券 + 上市每日行情，依 market 決定上櫃/上市/兩者。
 
         近 3 個平日一起補（MERGE 幂等），避免日期端點失效或當日尚未公布時漏抓；
         三大法人/融資融券端點皆為「全市場單一查詢」，涵蓋所有上市/上櫃股票。
@@ -279,6 +283,7 @@ class SchedulerService:
         dates = self._recent_weekdays(trading_date, 3)
         insti_total = 0
         margin_total = 0
+        price_total = 0
 
         db = DbService()
         try:
@@ -304,6 +309,15 @@ class SchedulerService:
                             insti_total += db.save_insti_daily_batch(objs)
                     except Exception as e:
                         log.warning("TWSE insti %s failed: %s", ds, e)
+                # --- 上市每日行情（BSR 分點不帶 OHLC，日線 / 位階要靠這裡）---
+                if do_twse:
+                    try:
+                        from services.backfill_service import fetch_twse_daily
+                        rows = fetch_twse_daily(ds)
+                        if rows:
+                            price_total += db.save_daily_summary_batch(rows)
+                    except Exception as e:
+                        log.warning("TWSE daily quote %s failed: %s", ds, e)
                 # --- 融資融券 ---
                 if do_otc:
                     try:
@@ -322,9 +336,10 @@ class SchedulerService:
                     except Exception as e:
                         log.warning("TWSE margin %s failed: %s", ds, e)
                 self._status(f"輔助資料 近{len(dates)}日：三大法人+避險 {insti_total} 筆"
-                             f"、融資融券 {margin_total} 筆")
-            log.info("Aux download: insti=%d margin=%d over %s",
-                     insti_total, margin_total, dates)
+                             f"、融資融券 {margin_total} 筆"
+                             + (f"、上市行情 {price_total} 筆" if price_total else ""))
+            log.info("Aux download: insti=%d margin=%d twse_price=%d over %s",
+                     insti_total, margin_total, price_total, dates)
         finally:
             try:
                 db.close()
@@ -335,6 +350,8 @@ class SchedulerService:
             aux_results.append(f"三大法人+避險 {insti_total}")
         if margin_total:
             aux_results.append(f"融資融券 {margin_total}")
+        if price_total:
+            aux_results.append(f"上市行情 {price_total}")
         if aux_results:
             self.last_result = (self.last_result or "") + \
                 " ｜ 輔助資料：" + "、".join(aux_results)

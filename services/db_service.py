@@ -403,14 +403,16 @@ class DbService:
                 ON tgt.stock_code = src.stock_code
                AND tgt.trade_date = src.trade_date
             WHEN MATCHED THEN UPDATE SET
-                stock_name   = %s,
-                total_trades = %s,
-                total_amount = %s,
-                total_volume = %s,
-                open_price   = %s,
-                high_price   = %s,
-                low_price    = %s,
-                close_price  = %s
+                -- 空字串不覆蓋既有值：上市 BSR 分點下載不帶行情，原本每次下載
+                -- 都把補資料寫入的 OHLC 洗成空白（上市日線因此幾乎全空）
+                stock_name   = COALESCE(NULLIF(%s, ''), tgt.stock_name),
+                total_trades = COALESCE(NULLIF(%s, ''), tgt.total_trades),
+                total_amount = COALESCE(NULLIF(%s, ''), tgt.total_amount),
+                total_volume = COALESCE(NULLIF(%s, ''), tgt.total_volume),
+                open_price   = COALESCE(NULLIF(%s, ''), tgt.open_price),
+                high_price   = COALESCE(NULLIF(%s, ''), tgt.high_price),
+                low_price    = COALESCE(NULLIF(%s, ''), tgt.low_price),
+                close_price  = COALESCE(NULLIF(%s, ''), tgt.close_price)
             WHEN NOT MATCHED THEN INSERT (
                 stock_code, trade_date, stock_name,
                 total_trades, total_amount, total_volume,
@@ -612,14 +614,14 @@ class DbService:
                     ON tgt.stock_code = src.stock_code
                    AND tgt.trade_date = src.trade_date
                 WHEN MATCHED THEN UPDATE SET
-                    stock_name   = %s,
-                    total_trades = %s,
-                    total_amount = %s,
-                    total_volume = %s,
-                    open_price   = %s,
-                    high_price   = %s,
-                    low_price    = %s,
-                    close_price  = %s
+                    stock_name   = COALESCE(NULLIF(%s, ''), tgt.stock_name),
+                    total_trades = COALESCE(NULLIF(%s, ''), tgt.total_trades),
+                    total_amount = COALESCE(NULLIF(%s, ''), tgt.total_amount),
+                    total_volume = COALESCE(NULLIF(%s, ''), tgt.total_volume),
+                    open_price   = COALESCE(NULLIF(%s, ''), tgt.open_price),
+                    high_price   = COALESCE(NULLIF(%s, ''), tgt.high_price),
+                    low_price    = COALESCE(NULLIF(%s, ''), tgt.low_price),
+                    close_price  = COALESCE(NULLIF(%s, ''), tgt.close_price)
                 WHEN NOT MATCHED THEN INSERT (
                     stock_code, trade_date, stock_name,
                     total_trades, total_amount, total_volume,

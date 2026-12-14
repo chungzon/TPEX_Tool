@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import tkinter
+
 import customtkinter as ctk
 
 from viewmodels.broker_trend_viewmodel import BrokerTrendViewModel
@@ -25,11 +27,8 @@ class BrokerTrendWindow(ctk.CTkToplevel):
     """單一分點買賣超日線趨勢彈窗。"""
 
     def __init__(self, master, stock_code: str, stock_name: str,
-                 broker_code: str, broker_name: str, start: str, end: str,
-                 ref_lines: dict[str, float] | None = None):
+                 broker_code: str, broker_name: str, start: str, end: str):
         super().__init__(master)
-        # 價格圖上的水平參考線 {標籤: 價格}，例如低買高賣表的淨買 / 淨賣均價
-        self._ref_lines = {k: v for k, v in (ref_lines or {}).items() if v}
         self.vm = BrokerTrendViewModel(stock_code, stock_name, broker_code,
                                        broker_name, start, end)
         self.title(f"分點買賣超 · {broker_name} · {stock_code} {stock_name}")
@@ -40,9 +39,9 @@ class BrokerTrendWindow(ctk.CTkToplevel):
 
         self._build_ui()
         self.vm.bind("series",
-                     lambda v: self.after(0, lambda: self._render(v)))
+                     lambda v: self._ui(lambda: self._render(v)))
         self.vm.bind("status",
-                     lambda v: self.after(0, lambda: self.status.configure(
+                     lambda v: self._ui(lambda: self.status.configure(
                          text=v or "")))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(150, self.vm.load)
@@ -148,14 +147,6 @@ class BrokerTrendWindow(ctk.CTkToplevel):
             ax_p.text(0.5, 0.5, "此區間無股價資料（僅顯示買賣超）",
                       transform=ax_p.transAxes, ha="center", va="center",
                       color=cs.FLAT, fontsize=18)
-        # 參考價線（買均價紅、賣均價綠虛線，右端標價）
-        for j, (label, price) in enumerate(self._ref_lines.items()):
-            clr = cs.RED if j == 0 else cs.GREEN
-            ax_p.axhline(price, color=clr, linewidth=1.4 * 2, linestyle="--",
-                         alpha=0.85, zorder=5)
-            ax_p.text(0.005, price, f" {label} {price:,.2f}",
-                      transform=ax_p.get_yaxis_transform(), color=clr,
-                      fontsize=13, va="bottom", ha="left", zorder=7)
         cs.style_axis(ax_p, ylabel="股價")
 
         # ---- 上：累計買賣超（右軸，看分點是持續吃貨還是出貨）----
@@ -189,6 +180,20 @@ class BrokerTrendWindow(ctk.CTkToplevel):
         cs.embed(self.body, fig, _W, _H)
 
     # ================================================================ Close
+    def _ui(self, fn):
+        """背景執行緒 → UI 執行緒。視窗（或上層監控彈窗）已關閉時直接略過：
+        資料載入期間關窗，回呼晚到會對已銷毀的元件 configure 而拋 TclError。"""
+        def run():
+            try:
+                if self.winfo_exists():
+                    fn()
+            except tkinter.TclError:      # 元件已銷毀
+                pass
+        try:
+            self.after(0, run)
+        except (tkinter.TclError, RuntimeError):   # 視窗已銷毀
+            pass
+
     def _on_close(self):
         try:
             self.vm.shutdown()

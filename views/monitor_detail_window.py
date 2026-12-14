@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import tkinter
+
 import customtkinter as ctk
 
 from viewmodels.monitor_detail_viewmodel import MonitorDetailViewModel
@@ -37,14 +39,6 @@ _DEDUCT_PERIOD = 20         # 均線扣抵基準（月線MA20）
 _DEDUCT_CLR = cs.GREEN      # 扣抵位置符號色（尖尖綠色，同券商慣例）
 
 # 分點風格徽章（底色, 文字色）；沿用 broker_tags 色系，便於與既有標記對照
-# 低買高賣表的可信度徽章（背景色, 字色）
-_GRADE_BADGE = {
-    "A": ("#ffb300", "#2a1d00"),
-    "B": ("#42a5f5", "#0c1f30"),
-    "C": ("#5a5a5e", "#e6e6e6"),
-    "運氣": ("#2c2c2e", "#8a8a8e"),
-}
-
 _STYLE_BADGE = {
     "波段": ("#66bb6a", "#0d2410"),
     "短沖": ("#42a5f5", "#0c1f30"),
@@ -142,27 +136,20 @@ class MonitorDetailWindow(ctk.CTkToplevel):
         self.tb_card, self.tb_body, self.tb_label = self._card(
             3, 0, self.tb_title, span=2, with_subtitle=True)
 
-        # ---- 低買高賣前10分點（可能的關鍵分點，可點列看趨勢）----
-        self.tm_card, self.tm_body, self.tm_label = self._card(
-            4, 0, "低買高賣關鍵分點 · 含可信度判斷（點選看該分點趨勢）",
-            span=2, with_subtitle=True)
-        ctk.CTkLabel(self.tm_body, text="計算中…", font=ctk.CTkFont(size=12),
-                     text_color="gray").pack(pady=12)
-
         # ---- 買超 / 賣超前15名分點 + 區間損益（各跨兩欄，可點列看趨勢）----
         # 一列 7 欄，並排會擠到看不清，故上下堆疊；區間輸入只放買超卡，兩表共用。
         self.buy_card, self.buy_body, self.buy_label = self._card(
-            5, 0, "買超前15名分點（點選看該分點趨勢）",
+            4, 0, "買超前15名分點（點選看該分點趨勢）",
             span=2, with_subtitle=True)
         self._build_range_bar(self.buy_card, self.buy_body)
         self.sell_card, self.sell_body, self.sell_label = self._card(
-            6, 0, "賣超前15名分點（點選看該分點趨勢）",
+            5, 0, "賣超前15名分點（點選看該分點趨勢）",
             span=2, with_subtitle=True)
 
         self.status_label = ctk.CTkLabel(
             root, text="載入中…", font=ctk.CTkFont(size=11),
             text_color="gray", anchor="w", justify="left")
-        self.status_label.grid(row=7, column=0, columnspan=2, sticky="ew",
+        self.status_label.grid(row=6, column=0, columnspan=2, sticky="ew",
                                padx=12, pady=(2, 6))
 
     def _build_range_bar(self, card, before):
@@ -215,27 +202,25 @@ class MonitorDetailWindow(ctk.CTkToplevel):
 
     # ================================================================ Bindings
     def _bind_vm(self):
-        self.vm.bind("quote", lambda v: self.after(0, self._on_quote))
+        self.vm.bind("quote", lambda v: self._ui(self._on_quote))
         self.vm.bind("daily_trend",
-                     lambda v: self.after(0, lambda: self._render_trend(v)))
+                     lambda v: self._ui(lambda: self._render_trend(v)))
         self.vm.bind("intraday",
-                     lambda v: self.after(0, lambda: self._render_intraday(v)))
+                     lambda v: self._ui(lambda: self._render_intraday(v)))
         self.vm.bind("peers",
-                     lambda v: self.after(0, lambda: self._render_peers(v)))
+                     lambda v: self._ui(lambda: self._render_peers(v)))
         self.vm.bind("warrant",
-                     lambda v: self.after(0, lambda: self._render_warrant(v)))
+                     lambda v: self._ui(lambda: self._render_warrant(v)))
         self.vm.bind("top_brokers",
-                     lambda v: self.after(0, lambda: self._render_top_brokers(v)))
-        self.vm.bind("timing_brokers",
-                     lambda v: self.after(0, lambda: self._render_timing(v)))
+                     lambda v: self._ui(lambda: self._render_top_brokers(v)))
         self.vm.bind("broker_rank",
-                     lambda v: self.after(0, lambda: self._render_broker_rank(v)))
+                     lambda v: self._ui(lambda: self._render_broker_rank(v)))
         self.vm.bind("granville",
-                     lambda v: self.after(0, lambda: self._render_granville(v)))
+                     lambda v: self._ui(lambda: self._render_granville(v)))
         self.vm.bind("granville_mk",
-                     lambda v: self.after(0, lambda: self._render_granville_mk(v)))
+                     lambda v: self._ui(lambda: self._render_granville_mk(v)))
         self.vm.bind("status",
-                     lambda v: self.after(0, lambda: self.status_label.configure(
+                     lambda v: self._ui(lambda: self.status_label.configure(
                          text=v or "")))
 
     # ================================================================ Render
@@ -828,132 +813,6 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                                      else "center")).grid(
                     row=0, column=i, sticky="ew", padx=4, pady=2)
 
-    def _render_timing(self, data):
-        """低買高賣關鍵分點。擇時分數 = 賣點位階 − 買點位階；可信度見
-        broker_timing_service 模組說明（平移檢定 / 分段一致 / 事後走勢 / 風格）。"""
-        self._clear(self.tm_body)
-        if not data:
-            return
-        sess = data.get("sessions", 0)
-        hw = data.get("half_win", 10)
-        rd = data.get("recent_days", 5)
-        fd = data.get("fwd_days", 5)
-        g = data.get("grades") or {}
-        gtxt = "、".join(f"{k} {g[k]}" for k in ("A", "B", "C", "運氣") if g.get(k))
-        warn = ""
-        if data.get("sig_ratio", 0) >= 0.3:
-            warn = ("\n⚠ 這檔有 {:.0%} 分點都呈顯著低買高賣（普遍跌買漲賣），"
-                    "擇時分數鑑別度低，以事後走勢與近期動向為主".format(
-                        data["sig_ratio"]))
-        if sess and data.get("price_days", sess) < sess * 0.5:
-            warn += (f"\n⚠ 只有 {data.get('price_days', 0)}/{sess} 天有行情高低價，"
-                     "其餘以分點成交均價近似（可到「補資料」補行情）")
-        self.tm_label.configure(
-            text=(f"{data.get('start', '')} ~ {data.get('end', '')}　統計 {sess} 個交易日"
-                  f"、評比淨進出量前 {data.get('pool', 0)} 大分點（{gtxt}）　"
-                  f"位階＝淨買/淨賣當天均價落在前後 {hw} 日高低區間的位置；"
-                  f"擇時分數＝賣點位階−買點位階。"
-                  f"可信度：A＝不像運氣＋各段一致＋買後漲賣後跌＋同股前15%；"
-                  f"{fd}日優勢＝淨買後{fd}日報酬−淨賣後{fd}日報酬"
-                  f"；風格帶 * 為即時估算" + warn),
-            wraplength=1080, justify="left")
-        if data.get("error"):
-            ctk.CTkLabel(self.tm_body, text=f"（{data['error']}）",
-                         font=ctk.CTkFont(size=12), text_color="gray").pack(
-                pady=12)
-            return
-        brokers = data.get("brokers") or []
-        if not brokers:
-            ctk.CTkLabel(self.tm_body, text="（沒有擇時分數為正的分點）",
-                         font=ctk.CTkFont(size=12), text_color="gray").pack(
-                pady=12)
-            return
-        cols = [("rank", "#", 28, "center"), ("name", "分點", 110, "w"),
-                ("grade", "可信度", 52, "center"),
-                ("style", "風格", 58, "center"),
-                ("score", "擇時分數", 70, "e"),
-                ("edge", f"{fd}日優勢", 70, "e"),
-                ("bpos", "買點位階", 66, "e"), ("spos", "賣點位階", 66, "e"),
-                ("buy", "淨買均價", 76, "e"), ("sell", "淨賣均價", 76, "e"),
-                ("bs", "淨買/淨賣(張)", 104, "e"),
-                ("real", "已實現(萬)", 84, "e"),
-                ("recent", f"近{rd}日(張)", 76, "e")]
-        header = ctk.CTkFrame(self.tm_body, fg_color="transparent")
-        header.pack(fill="x", padx=8, pady=(2, 2))
-        for i, (k, t, w, a) in enumerate(cols):
-            header.grid_columnconfigure(i, minsize=w,
-                                        weight=1 if k == "name" else 0)
-            ctk.CTkLabel(header, text=t,
-                         font=ctk.CTkFont(size=12, weight="bold"),
-                         text_color="#8a8a8e",
-                         anchor=("w" if a == "w" else "e" if a == "e"
-                                 else "center")).grid(
-                row=0, column=i, sticky="ew", padx=4)
-
-        def sign_clr(v):
-            return cs.RED if v > 0 else cs.GREEN if v < 0 else "#8a8a8e"
-
-        for idx, b in enumerate(brokers, 1):
-            rowf = ctk.CTkFrame(self.tm_body,
-                                fg_color="#1d1e21" if idx % 2 == 0
-                                else "transparent", corner_radius=4)
-            rowf.pack(fill="x", padx=8, pady=1)
-            for i, (k, _t, w, _a) in enumerate(cols):
-                rowf.grid_columnconfigure(i, minsize=w,
-                                          weight=1 if k == "name" else 0)
-            sc = b["score"]
-            sclr = cs.AMBER if sc >= 15 else "#e6e6e6"
-            rv, rl = b["realized"], b["recent_lots"]
-            ed = b.get("fwd_edge")
-            cells = [
-                (str(idx), "#7a7a7e", "center"),
-                (b["name"], "#e6e6e6", "w"),
-                "grade",                   # 可信度徽章
-                None,                      # 風格徽章
-                (f"{sc:+.1f}", sclr, "e"),
-                (f"{ed:+.1f}%" if ed is not None else "—",
-                 sign_clr(ed or 0), "e"),
-                (f"{b['buy_pos']}%", cs.RED if b["buy_pos"] <= 40 else "#c7c7cc", "e"),
-                (f"{b['sell_pos']}%", cs.GREEN if b["sell_pos"] >= 60 else "#c7c7cc", "e"),
-                (f"{b['buy_avg']:,.2f}", "#c7c7cc", "e"),
-                (f"{b['sell_avg']:,.2f}", "#c7c7cc", "e"),
-                (f"{b['buy_lots']:,}/{b['sell_lots']:,}", "#c7c7cc", "e"),
-                (f"{rv:+,.1f}", sign_clr(rv), "e"),
-                (f"{rl:+,}" if rl else "—", sign_clr(rl), "e"),
-            ]
-            for i, cell in enumerate(cells):
-                if cell == "grade":
-                    gb = _GRADE_BADGE.get(b.get("grade", ""), _GRADE_BADGE["C"])
-                    ctk.CTkLabel(rowf, text=b.get("grade", ""), height=18,
-                                 corner_radius=5, fg_color=gb[0],
-                                 text_color=gb[1],
-                                 font=ctk.CTkFont(size=10, weight="bold")).grid(
-                        row=0, column=i, sticky="ew", padx=5, pady=2)
-                    continue
-                if cell is None:
-                    st = b.get("style", "")
-                    self._style_badge(rowf, i, st)
-                    if st and b.get("style_est"):
-                        ctk.CTkLabel(rowf, text="*", text_color="#8a8a8e",
-                                     font=ctk.CTkFont(size=10),
-                                     width=6).grid(row=0, column=i, sticky="ne")
-                    continue
-                text, clr, a = cell
-                ctk.CTkLabel(rowf, text=text, text_color=clr,
-                             font=ctk.CTkFont(size=12),
-                             anchor=("w" if a == "w" else "e" if a == "e"
-                                     else "center")).grid(
-                    row=0, column=i, sticky="ew", padx=4, pady=2)
-            if b.get("comment"):
-                ctk.CTkLabel(rowf, text=b["comment"], text_color="#8a8a8e",
-                             font=ctk.CTkFont(size=11), anchor="w",
-                             justify="left", wraplength=1000).grid(
-                    row=1, column=1, columnspan=len(cols) - 1, sticky="ew",
-                    padx=4, pady=(0, 3))
-            self._bind_broker_click(
-                rowf, b, start=data.get("start"), end=data.get("end"),
-                ref_lines={"淨買均價": b["buy_avg"], "淨賣均價": b["sell_avg"]})
-
     def _render_broker_rank(self, data):
         if not data:
             return
@@ -1056,14 +915,10 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                      font=ctk.CTkFont(size=10, weight="bold")).grid(
             row=0, column=column, sticky="ew", padx=5, pady=2)
 
-    def _bind_broker_click(self, rowf, b, start=None, end=None, ref_lines=None):
-        """整列（含子元件）可點 → 開該分點的買賣超趨勢視窗。
-
-        start/end 未給時沿用買賣超排行的統計區間；ref_lines 為圖上要畫的參考價線。
-        """
+    def _bind_broker_click(self, rowf, b):
+        """整列（含子元件）可點 → 開該分點的買賣超趨勢視窗。"""
         def _open(_e=None):
-            self._open_broker_trend(b, start=start, end=end,
-                                    ref_lines=ref_lines)
+            self._open_broker_trend(b)
         rowf.configure(cursor="hand2")
         rowf.bind("<Button-1>", _open)
         for child in rowf.winfo_children():
@@ -1073,16 +928,15 @@ class MonitorDetailWindow(ctk.CTkToplevel):
                 pass
             child.bind("<Button-1>", _open)
 
-    def _open_broker_trend(self, b, start=None, end=None, ref_lines=None):
+    def _open_broker_trend(self, b):
         from views.broker_trend_window import BrokerTrendWindow
         rk = self.vm.broker_rank or {}
         try:
             win = BrokerTrendWindow(
                 self, stock_code=self.vm.code, stock_name=self.vm.name,
                 broker_code=b.get("code", ""), broker_name=b["name"],
-                start=start or rk.get("start") or self.vm.rank_start,
-                end=end or rk.get("end") or self.vm.rank_end,
-                ref_lines=ref_lines)
+                start=rk.get("start") or self.vm.rank_start,
+                end=rk.get("end") or self.vm.rank_end)
             self._broker_windows = [w for w in
                                     getattr(self, "_broker_windows", [])
                                     if w.winfo_exists()]
@@ -1091,6 +945,19 @@ class MonitorDetailWindow(ctk.CTkToplevel):
             self.status_label.configure(text=f"開啟分點趨勢視窗失敗：{e}")
 
     # ================================================================ Close
+    def _ui(self, fn):
+        """背景執行緒 → UI 執行緒；視窗已關閉則略過（載入中關窗的競態）。"""
+        def run():
+            try:
+                if self.winfo_exists():
+                    fn()
+            except tkinter.TclError:      # 元件已銷毀
+                pass
+        try:
+            self.after(0, run)
+        except (tkinter.TclError, RuntimeError):   # 視窗已銷毀
+            pass
+
     def _on_close(self):
         try:
             self.vm.shutdown()
